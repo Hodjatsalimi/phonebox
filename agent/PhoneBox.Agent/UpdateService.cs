@@ -272,6 +272,27 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     }
 
     /// <summary>
+    /// The APK of the latest release for a phone app that updates itself over the paired link (#1274), when
+    /// <paramref name="appVersion"/> (the asking app's own X-PhoneBox-App) is older than that release; otherwise null.
+    /// Only from a release with a SHA256SUMS file: the phone installs what it gets, so a file that cannot be checked
+    /// is not handed out.
+    /// </summary>
+    public async Task<(string Path, string Version)?> PhoneApkAsync(string? appVersion, CancellationToken ct = default)
+    {
+        if (appVersion is not { Length: > 0 and < 32 }) return null;
+        // the downloads folder is shared with Update now and the once-a-minute loop; an agent update that holds the gate
+        // restarts the agent anyway, so the phone is told to try again instead of waiting for it
+        if (!await _gate.WaitAsync(TimeSpan.FromMinutes(2), ct)) throw new TimeoutException("an update is running; try again in a moment");
+        try
+        {
+            var latest = _latest;
+            if (latest?.Apk is null || latest.Sums is null || !Newer(latest.Version, appVersion)) return null;
+            return (await VerifiedDownloadAsync(latest.Apk, $"PhoneBox-{latest.Version}.apk", ct, requireSums: true), latest.Version);
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
     /// Replaces the app on the connected phones that have it. A phone without the app is never given it here (#951):
     /// having USB debugging on is no consent to an install, and Install the phone app is the way to put it there.
     /// </summary>

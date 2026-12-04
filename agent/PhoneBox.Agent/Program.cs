@@ -418,6 +418,23 @@ app.MapGet("/api/update/changelog", async (UpdateService upd, HttpRequest req, C
         ? Results.Json(changelog)
         : Results.Json(new { error = "Could not read the release notes from GitHub." }, statusCode: StatusCodes.Status502BadGateway));
 app.MapPost("/api/update/apply", (UpdateService upd) => { _ = Task.Run(() => upd.ApplyAsync()); return Results.Accepted(); });
+// The phone app updating itself over the paired link (#1274), for a phone whose USB port only charges: the APK this agent
+// downloaded and checked against the release's SHA256SUMS, for the asking Android app when it is older. It takes no
+// parameters, so the phone gets that one file or nothing; Android installs it only over an app signed with the same key.
+app.MapGet("/api/app/apk", async (HttpRequest req, UpdateService upd, CancellationToken ct) =>
+{
+    if (RequestGate.IsIosApp(req.Headers)) return Results.NotFound();
+    try
+    {
+        return await upd.PhoneApkAsync(req.Headers["X-PhoneBox-App"].ToString(), ct) is { } apk
+            ? Results.File(apk.Path, "application/vnd.android.package-archive", $"PhoneBox-{apk.Version}.apk")
+            : Results.NotFound();
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+});
 
 app.MapPost("/api/restart", (IHostApplicationLifetime life) =>
 {

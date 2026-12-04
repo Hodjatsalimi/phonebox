@@ -77,7 +77,7 @@ export const $ = (id) => document.getElementById(id);
 // the panel's own frames receive (MainActivity.bridgeKey). This wrapper adds it.
 const BRIDGE = ['battery', 'buzz', 'haptic', 'is24Hour', 'pcs', 'connectionSettings', 'selectPc', 'forgetPc', 'setBrightness', 'setHomeScreen', 'setOrientation',
   'setPinned', 'setVolumeKeys', 'setStandby', 'setLanguage', 'transport', 'sensors', 'version', 'canListen', 'listen', 'stopListening', 'cancelListening', 'trackpad', 'canWake', 'wakePc', 'openBridge', 'phoneMedia', 'phoneMediaArt', 'phoneMediaControl', 'phoneAudio', 'phoneVolume', 'phoneMute', 'openGitHubPullRequest', 'nextAlarm', 'openAlarms', 'setTorch',
-  'phoneApps', 'launchApp'];
+  'phoneApps', 'launchApp', 'updateApp'];
 export const bridge = typeof Android === 'undefined' ? null : Object.fromEntries(BRIDGE.filter((m) => typeof Android[m] === 'function')
   .map((m) => [m, (...args) => Android[m](window.__phoneboxKey || '', ...args)]));
 // Live preview inside the agent's layout editor: the layout comes from the editor (unsaved), not from the agent.
@@ -922,7 +922,18 @@ export function providersFor(o = {}) {
   return Array.isArray(cfg.codexBar?.providers) ? cfg.codexBar.providers : ALL_PROVIDERS;
 }
 
+// The app's own update over the paired link (#1274): what the phone is doing, shown in place of the notice while it lasts.
+let appUpdateNote = '';
+window.onAppUpdate = (state) => {
+  appUpdateNote = state === 'downloading' ? t('appUpdate.downloading') : '';
+  if (state === 'permission') toast(t('appUpdate.permission'), '', '', 8);
+  else if (state === 'none') toast(t('appUpdate.none'));
+  else if (state === 'failed') toast(t('appUpdate.failed'), 'err', '', 6);
+  document.querySelectorAll('.status').forEach((el) => { if (el.pbStatusOptions) renderStatus(el, el.pbStatusOptions); });
+};
+
 export function renderStatus(el, o = {}) {
+  el.pbStatusOptions = o; // for onAppUpdate, which redraws the line at once
   const via = transport();
   const name = online ? (D.state?.host || 'PC') + (via === 'wifi' ? ' · ' + t('status.wiFi') : via === 'usb' ? ' · ' + t('status.usb') : '') : online === false ? t('panel.pcNotConnected') : t('panel.connecting');
   const kids = [h('span', 'dot ' + (online ? 'on' : online === false ? 'off' : '')), h('span', null, name)];
@@ -938,7 +949,26 @@ export function renderStatus(el, o = {}) {
   const waiting = (D.work?.sessions || []).filter((s) => s.status === 'waiting').length;
   if (waiting) kids.push(h('span', 'sep', '·'), h('span', 'smini', t('status.waitingCount', { n: waiting })));
   const u = D.state?.update;
-  if (u) kids.push(h('span', 'sep', '·'), h('span', 'upd', rich(u.app && via !== 'usb' ? t('status.updateUsb', { version: u.latest }) : t('status.updateAvailable', { version: u.latest }))));
+  if (u) {
+    // a phone not on USB (its port may only charge) gets the app from the agent itself when tapped (#1274); an app without
+    // that bridge call still says to plug in USB
+    const tap = u.app && via !== 'usb' && !!bridge?.updateApp;
+    const text = appUpdateNote || (!u.app || via === 'usb' ? t('status.updateAvailable', { version: u.latest })
+      : t(tap ? 'status.updateTap' : 'status.updateUsb', { version: u.latest }));
+    const s = h('span', 'upd' + (tap ? ' tap' : ''), rich(text));
+    if (tap) s.dataset.appUpdate = '1';
+    kids.push(h('span', 'sep', '·'), s);
+    if (!el.dataset.appUpdateTap) {
+      // on the line itself, which is rebuilt every second, so a tap between two rebuilds still counts
+      el.dataset.appUpdateTap = '1';
+      el.addEventListener('click', (ev) => {
+        if (!ev.target.closest?.('[data-app-update]')) return;
+        ev.stopPropagation();
+        haptic();
+        try { bridge?.updateApp?.(); } catch (_) {}
+      });
+    }
+  }
   el.replaceChildren(...kids);
   // Too long for the widget: drop the quota summaries, the most dispensable part.
   while (el.scrollWidth > el.clientWidth + 1 && el.querySelector('.qm')) [...el.querySelectorAll('.qm')].pop().remove();
