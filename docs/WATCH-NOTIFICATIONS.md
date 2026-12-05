@@ -29,8 +29,8 @@ curl -X POST http://127.0.0.1:8765/api/notify -H "Content-Type: application/json
 | `value` | The title, large. |
 | `title` | The app's name, under the icon. |
 | `sub` | One line of text; the whole text after a tap. |
-| `img` | The icon: an `https:` address or a `data:image/…` URI. Without it, a bell. |
-| `locked` | `true` shows the notification without opening it: a tap only says *Unlock your computer first* and the page does not change. Send no title or text with it, only a generic line such as `"value":"New notification"`, so nothing private reaches the phone. |
+| `img` | The icon: an `https:` address or a `data:image/…` URI (plain `http:` is ignored). Without it, a bell. |
+| `locked` | `true` shows the notification without opening it: a tap only says *Unlock your computer first* and the page does not change, and `sub` is never shown. Still send no title or text with it, only a generic line such as `"value":"New notification"`, so nothing private reaches the phone. |
 
 Settings at the top of the page's script: `KEY` (the pushed value's key), `HOME` (the page to go back to),
 `SHOW_MS` (6 s), `FULL_MS` (how long the whole text stays after a tap, 20 s) and `LOCKED_TEXT`.
@@ -40,5 +40,8 @@ Settings at the top of the page's script: `KEY` (the pushed value's key), `HOME`
 - Page switches wait while the panel is in use (*Touch grace* in **Settings › Display › Page switching**), so a
   notification that arrives right after a touch opens a little later. One older than a minute is skipped and the page
   goes straight back home.
-- Swiping to the page by hand shows *No recent notifications*.
+- Swiping to the page by hand shows the last notification if it arrived within the last minute (and then closes
+  after 6 seconds as usual), otherwise *No recent notifications*.
+- The countdown runs only while the page is on screen: a notification pushed while another page is showing waits
+  for its page, and leaving the page stops the countdown.
 - The page builds its content with `textContent`, so text in a notification cannot add markup.
