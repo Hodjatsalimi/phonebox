@@ -827,6 +827,7 @@ class MainActivity : Activity(), SensorEventListener {
         ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
         if (!hasWeb) return
         resumed = true
+        AppUpdate.onPanelResumed() // back from the installer's dialog (#1274)
         if (standbyMode != "off") {
             standbyHandler.removeCallbacks(standbyTick)
             standbyHandler.post(standbyTick)

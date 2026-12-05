@@ -356,9 +356,11 @@ automatic updates on, installs the new APK on the phone with `adb install -r` wh
 then restarts. Android only accepts an update signed with the same key as the installed app; the agent never
 uninstalls to force one.
 A phone on PhoneBox's own Wi-Fi link (one whose USB port only charges, for example) updates itself when you tap the
-update notice on the panel's status line: it gets the new APK from the agent, which downloaded it and checked it against
-the release checksums, over the paired connection, and Android asks you to allow PhoneBox to install apps (the first
-time) and to confirm the install. An app from before this feature still shows "plug in USB to update"; update it once
+update notice on the panel's status line: it gets the new APK from the agent over the paired connection, and Android
+asks you to allow PhoneBox to install apps (the first time) and to confirm the install. The agent fetches the APK from
+the release and checks it against the release checksums while an app update is pending; if it is not ready yet, the
+panel says so and you tap again a minute later. Unpin the panel first: while it is pinned, Android hides the install
+screens. An app from before this feature still shows "plug in USB to update"; update it once
 from the release page or over USB.
 **See changelog**, next to Check now, shows the release notes between the installed version (the older of the agent
 and the phone app) and the latest release, newest first; it asks GitHub for them only when you open it.

@@ -81,9 +81,11 @@ Last updated: 2026-11-26 (PhoneBox 0.9.30).
   `VIBRATE` and `ACCESS_NETWORK_STATE` (only to tell which network is Wi-Fi when the Wake button sends its packet; Android
   grants it without a prompt), and for the microphone (`RECORD_AUDIO`) only when a Dictation widget's button is tapped for
   the first time. It holds `REQUEST_INSTALL_PACKAGES` for one thing: when you tap the status line's update notice on a
-  phone that is not on USB, it gets the newer app from your computer (the APK the agent already downloaded for the update
-  and checked against the release's SHA256SUMS, over the paired connection; the phone itself contacts no other server)
-  and hands it to Android's installer, which asks you to allow PhoneBox to install apps and to confirm each install.
+  phone that is not on USB, it gets the newer app from your computer over the paired connection and hands it to
+  Android's installer, which asks you to allow PhoneBox to install apps and to confirm each install. The phone itself
+  contacts no other server: the agent fetches the APK from the same GitHub release as the update check (`github.com`,
+  no new host) while an app update is pending, or when the phone first asks for it, checks it against the release's
+  SHA256SUMS and hands out only a file that matches.
   For the phone bridge's clipboard sharing (off until you turn it on in the app's Phone bridge screen)
   it also holds `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SPECIAL_USE` (a service with a visible notification keeps
   the connection to your computer), `POST_NOTIFICATIONS` (so that notification can show, asked when you turn the
