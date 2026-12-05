@@ -40,8 +40,10 @@ Settings at the top of the page's script: `KEY` (the pushed value's key), `HOME`
 - Page switches wait while the panel is in use (*Touch grace* in **Settings › Display › Page switching**), so a
   notification that arrives right after a touch opens a little later. One older than a minute is skipped and the page
   goes straight back home.
-- Swiping to the page by hand shows the last notification if it arrived within the last minute (and then closes
-  after 6 seconds as usual), otherwise *No recent notifications*.
 - The countdown runs only while the page is on screen: a notification pushed while another page is showing waits
-  for its page, and leaving the page stops the countdown.
+  for its page, and leaving the page stops the countdown. If it waits longer than a minute, the page goes straight
+  back home when it opens.
+- Swiping to the page by hand shows a notification that has not been shown yet (one still waiting for its page, or
+  one replayed after the panel reloads) if it is less than a minute old. A notification that has already closed is not
+  shown again, even within that minute: the page shows *No recent notifications*, and a tap there goes home.
 - The page builds its content with `textContent`, so text in a notification cannot add markup.
