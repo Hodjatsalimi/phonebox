@@ -8,6 +8,9 @@
   only to an older app, and fetches it ahead while an app update is pending. The first time, Android 8 and later ask
   to allow installs from PhoneBox; a pinned panel says to unpin it first. On USB nothing changes (#1274, #1277, by
   [robsonbaioco](https://github.com/robsonbaioco)).
+- AI quotas: **OpenCode** can be ticked in Settings › General › AI quotas & CodexBar. Its quota comes through CodexBar
+  (`codexbar usage --provider opencode`); the agent's settings check used to drop `opencode` from the shared list, so a
+  quotas widget following it showed "No quota providers enabled" (#1295, report by [sunmaxim](https://github.com/sunmaxim)).
 - Sounds: a chime that plays after a quiet spell (a session finished, a permission prompt, a notification, a timer)
   is no longer lost on slower phones. The panel lets its audio output sleep between chimes, and a phone can need
   0.3–0.4 s after waking it before anything is heard; the tones now wait until it has woken and start 0.4 s later.
