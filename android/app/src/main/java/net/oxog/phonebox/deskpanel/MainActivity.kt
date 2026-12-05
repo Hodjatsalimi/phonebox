@@ -1367,10 +1367,12 @@ class MainActivity : Activity(), SensorEventListener {
         /**
          * The status line's update notice on a phone not on USB (#1274): gets the newer app from the agent and hands it
          * to Android's installer, which asks the user. Takes nothing from the page; states arrive through
-         * window.onAppUpdate(state), see [AppUpdate].
+         * window.onAppUpdate(state), see [AppUpdate]. Bridge calls arrive on a WebView thread, so the updater is made and
+         * started on the UI thread, in turn with onDestroy: a teardown can't then miss one made in between and leave its
+         * callback holding this activity. The download itself runs on the updater's own worker.
          */
         @JavascriptInterface
-        fun updateApp(key: String) { if (ok(key) && !destroyed) appUpdateLazy.value.start() }
+        fun updateApp(key: String) { if (ok(key)) runOnUiThread { if (!destroyed) appUpdateLazy.value.start() } }
     }
 
     companion object {

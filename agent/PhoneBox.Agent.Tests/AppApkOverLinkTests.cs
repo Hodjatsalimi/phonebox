@@ -45,7 +45,10 @@ public class AppApkOverLinkTests
         }
         """;
 
-    private static async Task<UpdateService> Service(string dir, string relJson, byte[] apk, string sums)
+    private static Task<UpdateService> Service(string dir, string relJson, byte[] apk, string sums, Action? onApk = null) =>
+        Service(dir, new UpdateChecksumTests.FakeReleaseHandler(relJson, apk, sums, onApk));
+
+    private static async Task<UpdateService> Service(string dir, HttpMessageHandler handler)
     {
         Directory.CreateDirectory(dir);
         var cfgPath = Path.Combine(dir, "config.json");
@@ -55,7 +58,7 @@ public class AppApkOverLinkTests
         var svc = new UpdateService(cfg, adb, new UpdateChecksumTests.NoopLifetime(), NullLogger<UpdateService>.Instance)
             { DownloadsDir = Path.Combine(dir, "dl") };
         typeof(UpdateService).GetField("_http", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(svc, new HttpClient(new UpdateChecksumTests.FakeReleaseHandler(relJson, apk, sums)));
+            .SetValue(svc, new HttpClient(handler));
         await svc.CheckAsync();
         return svc;
     }
@@ -137,8 +140,10 @@ public class AppApkOverLinkTests
                 Assert.Equal(UpdateService.PhoneApkState.Preparing, svc.PhoneApkFor("0.0.1").State);
             }
             finally { gate.Release(); }
+            // a fetch the requests above started may still be on its way and own the one fetcher slot, so this call can
+            // return at once: wait for the file to be ready rather than for this call
             await svc.PrefetchPhoneApkAsync();
-            Assert.Equal(UpdateService.PhoneApkState.Ready, svc.PhoneApkFor("0.0.1").State);
+            await Within(() => svc.PhoneApkFor("0.0.1").State == UpdateService.PhoneApkState.Ready);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -160,11 +165,85 @@ public class AppApkOverLinkTests
 
             // a download that does not match the listed checksum is refused (and not kept)
             var wrong = $"{Convert.ToHexStringLower(SHA256.HashData("something else"u8.ToArray()))}  PhoneBox-{ver}.apk\n";
-            var bad = await Service(Path.Combine(dir, "b"), Release(ver, sums: true), apk, wrong);
+            var downloads = 0;
+            var bad = await Service(Path.Combine(dir, "b"), Release(ver, sums: true), apk, wrong, () => Interlocked.Increment(ref downloads));
+            await bad.PrefetchPhoneApkAsync();
+            Assert.False(File.Exists(Path.Combine(dir, "b", "dl", $"PhoneBox-{ver}.apk")));
+            Assert.Equal(2, downloads);                                // the download and its one retry
+
+            // ... and the same release is not downloaded again every minute, nor on each tap, until the wait is over
             await bad.PrefetchPhoneApkAsync();
             Assert.Equal(UpdateService.PhoneApkState.Preparing, bad.PhoneApkFor("0.0.1").State);
+            await Task.Delay(200);
+            Assert.Equal(2, downloads);
             Assert.False(File.Exists(Path.Combine(dir, "b", "dl", $"PhoneBox-{ver}.apk")));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact(DisplayName = "Retries of an APK that could not be prepared wait 2 minutes, doubling up to an hour")]
+    public void TheBackoffGrowsAndStops()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(2), UpdateService.PhoneApkBackoff(1));
+        Assert.Equal(TimeSpan.FromMinutes(4), UpdateService.PhoneApkBackoff(2));
+        Assert.Equal(TimeSpan.FromMinutes(32), UpdateService.PhoneApkBackoff(5));
+        Assert.Equal(TimeSpan.FromMinutes(60), UpdateService.PhoneApkBackoff(6));
+        Assert.Equal(TimeSpan.FromMinutes(60), UpdateService.PhoneApkBackoff(50));
+    }
+
+    [Fact]
+    public async Task AServerThatStallsMidDownloadDoesNotKeepTheUpdateGate()
+    {
+        var dir = Temp();
+        try
+        {
+            var ver = AppPaths.Version;
+            var apk = "apk-over-wifi"u8.ToArray();
+            var sums = $"{Convert.ToHexStringLower(SHA256.HashData(apk))}  PhoneBox-{ver}.apk\n";
+            var svc = await Service(dir, new StallingApkHandler(Release(ver, sums: true), sums));
+            svc.PhoneApkDeadline = TimeSpan.FromMilliseconds(300);
+            var prefetch = svc.PrefetchPhoneApkAsync();
+            Assert.Same(prefetch, await Task.WhenAny(prefetch, Task.Delay(TimeSpan.FromSeconds(10))));
+            await prefetch;                                            // logged, not thrown
+            var gate = (SemaphoreSlim)typeof(UpdateService).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(svc)!;
+            Assert.True(gate.Wait(0));                                 // released for the next update
+            gate.Release();
+            Assert.Equal(UpdateService.PhoneApkState.Preparing, svc.PhoneApkFor("0.0.1").State);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>Answers the APK's headers at once and then never sends its body, until the request is cancelled.</summary>
+    private sealed class StallingApkHandler(string relJson, string sums) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var u = request.RequestUri!.AbsoluteUri;
+            if (u.EndsWith("/releases/latest"))
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(relJson) });
+            if (u.EndsWith(".txt"))
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(sums) });
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+        }
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

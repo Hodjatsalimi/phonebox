@@ -977,21 +977,29 @@ export function renderStatus(el, o = {}) {
     const text = appUpdateNote || (!appOld || via === 'usb' ? t('status.updateAvailable', { version: u.latest })
       : t(tap ? 'status.updateTap' : 'status.updateUsb', { version: u.latest }));
     const s = h('span', 'upd' + (tap ? ' tap' : ''), rich(text));
-    if (tap) s.dataset.appUpdate = '1';
+    if (tap) { s.dataset.appUpdate = '1'; s.setAttribute('role', 'button'); s.tabIndex = 0; }
     kids.push(h('span', 'sep', '·'), s);
     if (!el.dataset.appUpdateTap) {
       // on the line itself, which is rebuilt every 30 seconds and on each state update, so a tap between two rebuilds
-      // still counts
+      // still counts; Enter and Space work it from a keyboard too, like a button
       el.dataset.appUpdateTap = '1';
-      el.addEventListener('click', (ev) => {
-        if (!ev.target.closest?.('[data-app-update]')) return;
+      const update = (ev) => {
         ev.stopPropagation();
         haptic();
         try { bridge?.updateApp?.(); } catch (_) {}
+      };
+      el.addEventListener('click', (ev) => { if (ev.target.closest?.('[data-app-update]')) update(ev); });
+      el.addEventListener('keydown', (ev) => {
+        if ((ev.key !== 'Enter' && ev.key !== ' ') || !ev.target.closest?.('[data-app-update]')) return;
+        ev.preventDefault();
+        update(ev);
       });
     }
   }
+  // the rebuild replaces the update notice: a keyboard that was on it stays on it
+  const hadFocus = el.contains(document.activeElement) && document.activeElement.matches('[data-app-update]');
   el.replaceChildren(...kids);
+  if (hadFocus) el.querySelector('[data-app-update]')?.focus();
   // Too long for the widget: drop the quota summaries, the most dispensable part.
   while (el.scrollWidth > el.clientWidth + 1 && el.querySelector('.qm')) [...el.querySelectorAll('.qm')].pop().remove();
 }

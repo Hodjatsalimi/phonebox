@@ -281,6 +281,20 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     private sealed record PhoneApk(string Version, string Path, string Sha256);
     private volatile PhoneApk? _phoneApk;
     private int _phoneApkFetching;
+    // a release whose APK could not be prepared (a stalled download, or one that keeps failing its checksum) is tried
+    // again later and later instead of being downloaded every minute; only the one fetcher at a time touches these
+    private string? _phoneApkFailedVersion;
+    private int _phoneApkFailures;
+    private DateTime _phoneApkRetryAt;
+
+    /// <summary>
+    /// How long preparing the phone's APK may take. The body is read after the headers arrive, where HttpClient's own
+    /// timeout no longer applies, so a server that stalls would otherwise keep the update gate for good.
+    /// </summary>
+    internal TimeSpan PhoneApkDeadline { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The wait before preparing the same release's APK again after <paramref name="failures"/> failures: 2 minutes, doubling up to an hour.</summary>
+    internal static TimeSpan PhoneApkBackoff(int failures) => TimeSpan.FromMinutes(Math.Min(60, 2 << Math.Clamp(failures - 1, 0, 5)));
 
     /// <summary>
     /// The latest release can be handed to a phone over the paired link: it has an APK and a SHA256SUMS file to check it
@@ -309,11 +323,13 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
     /// <summary>
     /// Downloads the APK of the latest release and checks it against its SHA256SUMS ahead of a phone's tap (#1274): run by
     /// the once-a-minute loop while an app update is pending, and by a phone's request that found it not ready. Skipped
-    /// while an update holds the gate (the loop tries again a minute later); a failure is logged and tried again then.
+    /// while an update holds the gate (the loop tries again a minute later). The download as a whole is bounded by
+    /// <see cref="PhoneApkDeadline"/>; a failure is logged and the same release is tried again after <see cref="PhoneApkBackoff"/>.
     /// </summary>
     internal async Task PrefetchPhoneApkAsync(CancellationToken ct = default)
     {
         if (Interlocked.Exchange(ref _phoneApkFetching, 1) == 1) return;
+        string? version = null;
         try
         {
             if (!await _gate.WaitAsync(0, ct)) return;
@@ -322,16 +338,29 @@ public sealed class UpdateService(ConfigStore cfg, AdbReverse adb, IHostApplicat
                 var latest = _latest;
                 if (latest?.Apk is null || latest.Sums is null) return;
                 if (_phoneApk is { } have && have.Version == latest.Version && File.Exists(have.Path) && HashMatches(have.Path, have.Sha256)) return;
-                var path = await VerifiedDownloadAsync(latest.Apk, $"PhoneBox-{latest.Version}.apk", ct, requireSums: true);
+                if (latest.Version == _phoneApkFailedVersion && DateTime.UtcNow < _phoneApkRetryAt) return;
+                version = latest.Version;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(PhoneApkDeadline);
+                var path = await VerifiedDownloadAsync(latest.Apk, $"PhoneBox-{latest.Version}.apk", deadline.Token, requireSums: true);
                 string sha;
                 using (var stream = File.OpenRead(path)) sha = Convert.ToHexStringLower(SHA256.HashData(stream));
                 _phoneApk = new PhoneApk(latest.Version, path, sha);
+                _phoneApkFailedVersion = null;
+                _phoneApkFailures = 0;
             }
             finally { _gate.Release(); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            log.LogInformation("could not prepare the phone app for an update over the paired link: {Msg}", ex.Message);
+            if (version is not null)
+            {
+                _phoneApkFailures = version == _phoneApkFailedVersion ? _phoneApkFailures + 1 : 1;
+                _phoneApkFailedVersion = version;
+                _phoneApkRetryAt = DateTime.UtcNow + PhoneApkBackoff(_phoneApkFailures);
+            }
+            var why = ex is OperationCanceledException ? $"the download took longer than {PhoneApkDeadline}" : ex.Message;
+            log.LogInformation("could not prepare the phone app for an update over the paired link: {Msg}", why);
         }
         finally { Volatile.Write(ref _phoneApkFetching, 0); }
     }

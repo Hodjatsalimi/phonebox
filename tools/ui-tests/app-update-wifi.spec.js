@@ -26,6 +26,12 @@ test('over Wi-Fi a tap on the update notice asks the phone to update itself', as
   await expect(upd).toHaveClass(/tap/);
   await upd.click();
   await expect.poll(() => page.evaluate(() => window.__updates)).toBe(1);
+  // a keyboard works it too, like a button
+  await expect(upd).toHaveAttribute('role', 'button');
+  await upd.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press(' ');
+  await expect.poll(() => page.evaluate(() => window.__updates)).toBe(3);
 
   // the phone's progress replaces the notice while it lasts, and a failure says what to do
   await page.evaluate(() => window.onAppUpdate('downloading'));
